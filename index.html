@@ -85,7 +85,7 @@ textarea{min-height:72px;resize:vertical}
 .id{color:var(--act);font-weight:700;text-decoration:underline;text-underline-offset:3px;font-variant-numeric:tabular-nums}
 .row small{display:block;color:var(--mute);font-size:14px}
 .st{border-radius:8px;padding:4px 9px;font-size:14px;font-weight:600;white-space:nowrap;display:inline-block}
-.st.Submitted{background:var(--okb);color:var(--ok)}.st.Draft{background:var(--waitb);color:var(--wait)}.st.Sent{background:var(--badb);color:var(--bad)}.st.Not{background:var(--idleb);color:var(--idle)}
+.st.Submitted{background:var(--okb);color:var(--ok)}.st.Approved{background:var(--okb);color:var(--ok)}.st.Waiting{background:var(--waitb);color:var(--wait)}.st.Draft{background:var(--waitb);color:var(--wait)}.st.Sent{background:var(--badb);color:var(--bad)}.st.Not{background:var(--idleb);color:var(--idle)}
 .right{text-align:right}
 .right small{margin-top:3px}
 .back{background:none;border:0;color:var(--act);font-weight:600;padding:8px 0;min-height:44px}
@@ -180,6 +180,7 @@ dialog.big{max-width:760px;max-height:calc(100vh - 32px);overflow:auto}
 .bt{margin-top:6px}.bt th,.bt td{text-align:center;white-space:normal}.bt tbody td{font-weight:600}
 /* Dashboard */
 .dt{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.dt.four{grid-template-columns:repeat(4,minmax(0,1fr))}
 .dt .card{padding:15px 18px;display:flex;flex-direction:column;align-items:flex-start}
 .dt small{font-size:15px;color:var(--mute)}.dt b{font-size:36px;line-height:1.15;font-weight:700;font-variant-numeric:tabular-nums}.dt span{font-size:15px;color:var(--mute);min-height:44px;display:flex;align-items:center}
 .lk{text-align:left;background:none;border:0;padding:0;color:var(--act);font-weight:600;font-size:15px;min-height:44px;text-decoration:underline;text-underline-offset:3px}
@@ -247,7 +248,7 @@ html,body{overflow-x:clip}
  .gh{grid-template-columns:1fr 92px 14px}
  .pick span{font-size:0;min-height:50px}.word{display:block}.bands{grid-template-columns:1fr}.bands div{display:flex;justify-content:space-between;padding:9px 12px}.bands small{margin:0}.sec{padding:16px 12px}
  .bx{font-size:10px;letter-spacing:-.01em}.bell text{font-size:13px}
- .dt{gap:8px}.dt .card{padding:12px 11px}.dt small,.dt span,.lk{font-size:13.5px;line-height:1.25}.dt small{min-height:34px}.dt b{font-size:23px}.dg,.two{grid-template-columns:minmax(0,1fr)}
+ .dt.four{grid-template-columns:repeat(2,minmax(0,1fr))}.dt{gap:8px}.dt .card{padding:12px 11px}.dt small,.dt span,.lk{font-size:13.5px;line-height:1.25}.dt small{min-height:34px}.dt b{font-size:23px}.dg,.two{grid-template-columns:minmax(0,1fr)}
  dialog.big{padding:16px 14px}.kp{gap:6px}.kp div{padding:9px 10px}.kp b{font-size:16px}.kp small{font-size:13px}.mx{font-size:11px}.at{font-size:13.5px}.at th{font-size:13px}.at th,.at td{padding:8px 3px}.at td:first-child{white-space:normal;min-width:44px}
  .steps{gap:3px}.steps button{font-size:12px;border-radius:6px}.prog .box{padding:10px}.prog .top{font-size:14px}
  .foot .sc{flex:1 1 100%}.foot .btn{flex:1;white-space:nowrap}
@@ -416,6 +417,23 @@ function belowOf(id, emps) {
   return out;
 }
 function isClosed(cfg) { return cfg.locked || (cfg.lastDate && cfg.today > cfg.lastDate); }
+/* ---------- Approval ----------
+   Form of a ZM or ASM: RSM approves, then the Sales Manager gives the final approval. Form of an RSM: Sales Manager only.
+   Form of a Sales Manager: approved when he submits. If no RSM is in the line, the RSM step is left out. */
+var APPROVAL_FIELDS = ['rsmBy', 'rsmAt', 'finalBy', 'finalAt'], W_RSM = 'Waiting for RSM', W_SM = 'Waiting for Sales Manager';
+function stepsOf(emp, db) {
+  var by = {}, seen = {}, m, first, rsm = false;
+  db.employees.forEach(function (e) { by[e.id] = e; });
+  first = m = by[emp.managerId];
+  if (!m || m.role === 'Sales Manager' || m.role === 'Admin') return [];
+  while (m && !seen[m.id] && m.role !== 'Sales Manager' && m.role !== 'Admin') { if (m !== first && m.role === 'RSM' && m.canLogin !== false) rsm = true; seen[m.id] = 1; m = by[m.managerId]; }
+  return rsm && first.role !== 'RSM' ? ['RSM', 'Sales Manager'] : ['Sales Manager'];
+}
+function approvalOf(emp, r, db) {
+  if (!r || r.status !== 'Submitted') return '';
+  if (r.finalAt) return 'Approved';
+  return !r.rsmAt && stepsOf(emp, db)[0] === 'RSM' ? W_RSM : W_SM;
+}
 /* db = {employees, ratings (by id), cfg}. Returns what this user may do with this employee. */
 function rightsFor(user, emp, db, below) {
   var r = db.ratings[emp.id] || {}, st = r.status || 'Not started', none = { see: false };
@@ -424,11 +442,15 @@ function rightsFor(user, emp, db, below) {
   if (!admin && !(below || belowOf(user.id, db.employees))[emp.id]) return none;
   var direct = emp.managerId === user.id, done = st === 'Submitted';
   var changer = db.cfg.changeRoles.indexOf(user.role) >= 0, open = admin || !isClosed(db.cfg);
+  var state = approvalOf(emp, r, db), final = state === 'Approved';
+  var approve = done && !final && !db.cfg.locked && ((state === W_RSM && user.role === 'RSM') || (state === W_SM && user.role === 'Sales Manager'));
+  if (admin) approve = done && !final;
   return {
-    see: true, direct: direct,
+    see: true, direct: direct, approval: state, approve: approve,
     read: admin || direct || done,
-    edit: open && (admin || (direct && !done) || (done && changer)),
-    back: open && done && !direct && (admin || changer)
+    /* After the final approval only Admin can change the ratings */
+    edit: open && (admin || (direct && !done) || (done && !final && (changer || (approve && user.role === 'Sales Manager')))),
+    back: open && done && !direct && (admin || (changer && !final))
   };
 }
 function viewFor(user, db) {
@@ -442,7 +464,7 @@ function viewFor(user, db) {
     list.push({
       id: e.id, name: e.name, designation: e.designation, base: e.base, zone: e.zone, joining: e.joining, qualification: e.qualification, role: e.role, form: form, mgt: e.mgt, department: e.department || '', joinDes: e.joinDes || '',
       managerId: e.managerId, managerName: m ? m.name : '', status: r.status || 'Not started',
-      direct: p.direct, edit: p.edit, back: p.back, read: p.read, rating: p.read && r.status ? r : null, ach: (db.ach || {})[e.id] || null
+      direct: p.direct, approval: p.approval, approve: p.approve, edit: p.edit, back: p.back, read: p.read, rating: p.read && r.status ? r : null, ach: (db.ach || {})[e.id] || null
     });
   });
   return {
@@ -488,10 +510,17 @@ function applySave(user, db, p, now) {
   if (p.mode === 'back') {
     if (!rt.back) throw new Error('You cannot send this survey back.');
     var b = JSON.parse(JSON.stringify(old));
+    APPROVAL_FIELDS.forEach(function (k) { b[k] = ''; });
     b.status = 'Sent back'; b.changedBy = user.name; b.changedAt = now; b.version = Number(old.version) + 1;
     return { row: b, log: [['Status', old.status, 'Sent back']] };
   }
-  if (!rt.edit) throw new Error(isClosed(db.cfg) ? 'Rating is closed.' : 'This survey is submitted, so you can only view it.');
+  if (p.mode === 'approve') {
+    if (!rt.approve) throw new Error(rt.approval === 'Approved' ? 'This survey already has the final approval.' : 'This survey is not waiting for your approval.');
+    var a = JSON.parse(JSON.stringify(old)), k = rt.approval === W_RSM ? 'rsm' : 'final';
+    a[k + 'By'] = user.name; a[k + 'At'] = now; a.version = Number(old.version) + 1;
+    return { row: a, log: [['Approval', rt.approval, approvalOf(emp, a, db)]] };
+  }
+  if (!rt.edit) throw new Error(rt.approval === 'Approved' ? 'This survey has the final approval, so only Admin can change it.' : isClosed(db.cfg) ? 'Rating is closed.' : 'This survey is submitted, so you can only view it.');
   if (!emp.form) throw new Error('The Role of this employee (Mgt or Non-Mgt) is missing in the employee list. Tell Admin.');
   var n = CRITERIA[emp.form].length;
   var rs = [];
@@ -514,11 +543,18 @@ function applySave(user, db, p, now) {
     changedBy: wasDone ? user.name : '', changedAt: wasDone ? now : '', version: Number(old.version || 0) + 1
   };
   TEXT_FIELDS.forEach(function (f) { row[f] = String(p[f] || '').trim().slice(0, 500); });
-  var log = det.log;
+  APPROVAL_FIELDS.forEach(function (k) { row[k] = wasDone ? old[k] || '' : ''; });
+  /* Who changes a rating while it waits for him approves it with the same click. A Sales Manager's own form needs no other approval. */
+  if (submit) {
+    if (user.role === 'Sales Manager' || (!wasDone && !stepsOf(emp, db).length)) { row.finalBy = user.name; row.finalAt = now; }
+    else if (user.role === 'RSM' && rt.approve) { row.rsmBy = user.name; row.rsmAt = now; }
+  }
+  var log = det.log, was = approvalOf(emp, old, db), is = approvalOf(emp, row, db);
   for (i = 0; i < n; i++) if (String((old.remarks || [])[i] || '') !== rm[i]) log.push(['Remark: ' + CRITERIA[emp.form][i].name, (old.remarks || [])[i] || '', rm[i]]);
   for (i = 0; i < n; i++) if (String((old.ratings || [])[i] || '') !== String(rs[i])) log.push([CRITERIA[emp.form][i].name, (old.ratings || [])[i] || '', rs[i]]);
   TEXT_FIELDS.forEach(function (f) { if (String(old[f] || '') !== row[f]) log.push([f, old[f] || '', row[f]]); });
   if (old.status !== row.status) log.push(['Status', old.status || 'Not started', row.status]);
+  if (was !== is) log.push(['Approval', was, is]);
   return { row: row, log: log, oldId: emp.id, emp: det.emp, detailsChanged: det.log.length > 0 && JSON.stringify(det.emp) !== JSON.stringify(emp) };
 }
 
@@ -527,12 +563,12 @@ var REPORT_CRITERIA = ['Job Knowledge', 'Quality of work', 'Quantity of work', '
 function reportGroups() {
   return [
     ['Employee', ['SL', 'Staff ID', 'Name', 'Designation', 'Joining Designation', 'Department', 'Base', 'Zone', 'Role', 'Date of Joining', 'Academic Qualification', 'Line Manager ID', 'Line Manager']],
-    ['Result', ['Status', 'Score', 'Yearly Performance Result']],
+    ['Result', ['Status', 'Approval Status', 'Score', 'Yearly Performance Result']],
     ['Target vs Achievement', ['YTD Target', 'YTD Achievement', 'YTD Ach %']],
     ['Rating (1 to 5)', REPORT_CRITERIA],
     ['Remarks', REPORT_CRITERIA.map(function (c) { return 'Remark: ' + c; })],
     ['Comments and development', ['Overall comment', 'Special Achievement', 'Areas requiring improvement', 'Improvement plan 1', 'Improvement plan 2', 'Improvement plan 3', 'Training 1', 'Training 2']],
-    ['Record', ['Rated by', 'Submitted at', 'Changed by', 'Changed at', 'OTP verified at']]
+    ['Record', ['Rated by', 'Submitted at', 'Changed by', 'Changed at', 'OTP verified at', 'RSM approved by', 'RSM approved at', 'Final approved by', 'Final approved at']]
   ];
 }
 function reportRows(db) {
@@ -543,11 +579,35 @@ function reportRows(db) {
     C.forEach(function (c, i) { at[c.name] = i; });
     var pick = function (a) { return REPORT_CRITERIA.map(function (c) { return ok && at[c] !== undefined ? a[at[c]] : ''; }); }, t = function (k) { return ok ? r[k] || '' : ''; };
     return [++n, e.id, e.name, e.designation, e.joinDes || '', e.department || '', e.base, e.zone, e.mgt, e.joining, e.qualification, e.managerId, names[e.managerId] || '',
-      r.status || 'Not started', t('score'), t('result'), y && y.months ? y.target : '', y && y.months ? y.ach : '', y && y.pct !== null ? y.pct / 100 : '']
+      r.status || 'Not started', approvalOf(e, r, db), t('score'), t('result'), y && y.months ? y.target : '', y && y.months ? y.ach : '', y && y.pct !== null ? y.pct / 100 : '']
       .concat(pick(r.ratings || []), pick(r.remarks || []),
         [t('comment'), t('achievement'), C.filter(function (_, i) { return r.ratings[i] <= 2; }).map(function (c) { return c.name; }).join(', '), t('plan1'), t('plan2'), t('plan3'), t('training1'), t('training2'),
-        t('ratedBy'), t('submittedAt'), t('changedBy'), t('changedAt'), t('otpAt')]);
+        t('ratedBy'), t('submittedAt'), t('changedBy'), t('changedAt'), t('otpAt'), t('rsmBy'), t('rsmAt'), t('finalBy'), t('finalAt')]);
   });
+}
+
+/* ---------- Pivot Data: one heading row, one row per employee and criterion. ----------
+   Numbers that belong to the employee (count, score, YTD) stand only on the first row of that employee,
+   so a pivot table never counts them twice. An employee not submitted yet has one row without a criterion. */
+var PIVOT_HEAD = ['Year', 'Staff ID', 'Name', 'Designation', 'Department', 'Base', 'Zone', 'Role', 'Academic Qualification', 'Date of Joining', 'Line Manager', 'ZM', 'RSM', 'Sales Manager', 'Status', 'Yearly Performance Result',
+  'Criterion', 'Weightage', 'Rating', 'Rating Wording', 'Weighted Rating', 'Remark', 'Employee Count', 'Score', 'YTD Target', 'YTD Achievement', 'Rated by', 'Submitted at', 'Approval Status', 'Final approved by'];
+var RATING_WORDS = ['Unacceptable', 'Needs Improvement', 'Meet Expectations', 'Exceed Expectation', 'Excellent Performer'];
+function pivotRows(db) {
+  var by = {}, out = [];
+  db.employees.forEach(function (e) { by[e.id] = e; });
+  /* First person of that level, going up from the employee (the employee included) */
+  function up(e, roles) { var seen = {}; while (e && !seen[e.id]) { if (roles.indexOf(e.role) >= 0) return e.name; seen[e.id] = 1; e = by[e.managerId]; } return '(none)'; }
+  db.employees.forEach(function (e) {
+    if (e.role === 'Admin') return;
+    var r = db.ratings[e.id] || {}, ok = r.status === 'Submitted', y = (db.ach || {})[e.id] ? ytdOf(db.ach[e.id]) : null, has = y && y.months;
+    var who = [db.cfg.year, e.id, e.name, e.designation, e.department || '', e.base, e.zone, e.mgt, e.qualification, e.joining, (by[e.managerId] || {}).name || '(none)', up(e, ['ZM', 'ASM']), up(e, ['RSM']), up(e, ['Sales Manager']), r.status || 'Not started', ok ? r.result : '(not submitted)'];
+    (ok ? CRITERIA[r.form] : [null]).forEach(function (c, i) {
+      var v = c ? Number(r.ratings[i]) : '';
+      out.push(who.concat(c ? [c.name, c.w, v, RATING_WORDS[v - 1], Math.round(c.w * 100 * v) / 100, (r.remarks || [])[i] || ''] : ['', '', '', '', '', ''],
+        i ? ['', '', '', ''] : [1, ok ? r.score : '', has ? y.target : '', has ? y.ach : ''], ok ? [r.ratedBy, r.submittedAt, approvalOf(e, r, db), r.finalBy || ''] : ['', '', '(not submitted)', '']));
+    });
+  });
+  return out;
 }
 
 /* Demo data: used only while API_URL is empty. All names are invented. */
@@ -570,6 +630,7 @@ function demoServer() {
   }
   done(1001, 'Tareq (demo)', [4, 4, 3, 4, 3, 4, 4, 3, 3, 3]); done(1002, 'Tareq (demo)', [3, 2, 3, 3, 2, 3, 4, 3]); done(1003, 'Tareq (demo)', [4, 5, '', '', '', '', '', '', '', ''], true);
   done(1005, 'Nasrin (demo)', [5, 4, 5, 5, 4, 4, 5, 4, 4, 5]); done(1009, 'Imran (demo)', [3, 3, 4, 3, 3, 3, 4, 3, 3, 2]); done(301, 'Kabir (demo)', [4, 4, 4, 4, 3, 4, 4, 4, 4, 3]);
+  R[1005].rsmBy = 'Kabir (demo)'; R[1005].rsmAt = '2027-01-04 15:10'; R[1002].rsmBy = 'Kabir (demo)'; R[1002].rsmAt = '2027-01-04 15:12'; R[1002].finalBy = 'Rafiq (demo)'; R[1002].finalAt = '2027-01-05 10:05';
   function demoAch() {
     var o = {};
     E.forEach(function (e, k) { if (e.role === 'Admin' || e.id === '1003') return; o[e.id] = MONTHS.map(function (_, i) { var t = 200000 + (k % 5) * 25000 + i * 5000; return [t, Math.round(t * (0.72 + ((k * 7 + i * 5) % 11) * 0.045))]; }); });
@@ -582,8 +643,8 @@ function demoServer() {
     if (p.action === 'login') { me = E.filter(function (e) { return e.id === p.id && LOGIN_ROLES.indexOf(e.role) >= 0; })[0]; if (!me) throw new Error('Use one of the demo buttons below.'); return { token: 'demo', data: viewFor(me, db) }; }
     db.allIds = E.map(function (e) { return e.id; });
     if (p.action === 'otp') { applySave(me, db, p, ''); return { mobile: '017*****' + me.mobile.slice(-3), wait: 60, demo: '123456' }; }
-    if (p.action === 'save' && applySave(me, db, p, '').row.status === 'Submitted' && p.otp !== '123456') throw new Error('The code is not correct.');
-    if (p.action === 'save') { var d = new Date(), r = applySave(me, db, p, d.toISOString().slice(0, 10) + ' ' + d.toTimeString().slice(0, 5)); if (r.emp) { E.forEach(function (e, i) { if (e.id === r.oldId) E[i] = r.emp; if (e.managerId === r.oldId) e.managerId = r.emp.id; }); if (r.oldId !== r.emp.id) delete R[r.oldId]; } if (r.row.status === 'Submitted') r.row.otpAt = r.row.changedAt || r.row.submittedAt; R[r.row.id] = r.row; }
+    if (p.action === 'save' && p.mode !== 'approve' && applySave(me, db, p, '').row.status === 'Submitted' && p.otp !== '123456') throw new Error('The code is not correct.');
+    if (p.action === 'save') { var d = new Date(), r = applySave(me, db, p, d.toISOString().slice(0, 10) + ' ' + d.toTimeString().slice(0, 5)); if (r.emp) { E.forEach(function (e, i) { if (e.id === r.oldId) E[i] = r.emp; if (e.managerId === r.oldId) e.managerId = r.emp.id; }); if (r.oldId !== r.emp.id) delete R[r.oldId]; } if (r.row.status === 'Submitted' && p.mode !== 'approve') r.row.otpAt = r.row.changedAt || r.row.submittedAt; R[r.row.id] = r.row; }
     if (p.action === 'users') return { users: E.filter(function (e) { return LOGIN_ROLES.indexOf(e.role) >= 0; }).map(function (e) { return { id: e.id, name: e.name, role: e.role, last: '', has: true }; }) };
     if (p.action === 'resetPassword') return { password: 'demo-only' };
     if (p.action === 'setPassword') throw new Error('Passwords are off in the demo.');
@@ -747,20 +808,23 @@ function password(must, cur) {
   };
 }
 function chip(s) { return '<span class="st ' + s.split(' ')[0] + '">' + s + '</span>'; }
+/* A submitted survey shows where its approval stands */
+function stateOf(e) { return e.approval || e.status; }
+function approver() { return ['Admin', 'Sales Manager', 'RSM'].indexOf(S.data.user.role) >= 0 && S.data.team.some(function (e) { return e.approve !== undefined; }); }
 function rowHtml(e) {
-  return '<button class="row" data-e="' + esc(e.id) + '"><span class="id">' + esc(e.id) + '</span><span class="who"><b>' + esc(e.name) + '</b><small>' + esc([e.designation, e.base].filter(Boolean).join(', ')) + '</small></span><span class="right">' + chip(e.status) +
+  return '<button class="row" data-e="' + esc(e.id) + '"><span class="id">' + esc(e.id) + '</span><span class="who"><b>' + esc(e.name) + '</b><small>' + esc([e.designation, e.base].filter(Boolean).join(', ')) + '</small></span><span class="right">' + chip(stateOf(e)) +
     (e.rating && e.rating.score !== '' ? '<small>' + Number(e.rating.score).toFixed(2) + ' ' + esc(e.rating.result) + '</small>' : '') + '</span></button>';
 }
 function summary(l) {
   if (!l.length) return '';
   var K = ['Submitted', 'Draft', 'Sent back', 'Not started'], c = K.map(function (k) { return l.filter(function (e) { return e.status === k; }).length; });
-  return '<section class="card sum" aria-label="Progress"><b>' + Math.round(100 * c[0] / l.length) + '%</b><div><div class="mute" style="margin-bottom:7px">' + c[0] + ' of ' + l.length + ' surveys done</div><div class="stack">' + c.map(function (n, i) { return n ? '<i class="s' + i + '" style="flex:' + n + '"></i>' : ''; }).join('') +
+  return '<section class="card sum" aria-label="Progress"><b>' + Math.round(100 * c[0] / l.length) + '%</b><div><div class="mute" style="margin-bottom:7px">' + c[0] + ' of ' + l.length + ' surveys done' + (l.some(function (e) { return e.approval; }) ? ', ' + l.filter(function (e) { return e.approval === 'Approved'; }).length + ' final approved' : '') + '</div><div class="stack">' + c.map(function (n, i) { return n ? '<i class="s' + i + '" style="flex:' + n + '"></i>' : ''; }).join('') +
     '</div><div class="key">' + K.map(function (k, i) { return c[i] ? '<span><i class="s' + i + '"></i>' + k + ' ' + c[i] + '</span>' : ''; }).join('') + '</div></div></section>';
 }
 function done(l) { return l.filter(function (e) { return e.status === 'Submitted'; }).length; }
 function hit(e) {
   var q = S.q.toLowerCase();
-  return (S.filter === 'All' || (S.filter === 'Done') === (e.status === 'Submitted')) && (!q || [e.id, e.name, e.base, e.zone, e.managerName].join(' ').toLowerCase().indexOf(q) >= 0);
+  return (S.tab === 'appr' || S.filter === 'All' || (S.filter === 'Done') === (e.status === 'Submitted')) && (!q || [e.id, e.name, e.base, e.zone, e.managerName].join(' ').toLowerCase().indexOf(q) >= 0);
 }
 function list() {
   if (S.emp || $('.gate')) window.scrollTo(0, 0);
@@ -769,7 +833,8 @@ function list() {
   var d = S.data, all = d.team, mine = all.filter(function (e) { return e.direct; }), rest = all.filter(function (e) { return !e.direct; }), admin = d.user.role === 'Admin';
   if (S.tab === 'mine' && !mine.length) S.tab = 'team';
   if (S.tab === 'team' && !rest.length && mine.length) S.tab = 'mine';
-  var tabs = [['dash', 'Dashboard']];
+  var tabs = [['dash', 'Dashboard']], wait = all.filter(function (e) { return e.approve; });
+  if (approver()) tabs.push(['appr', 'To approve (' + wait.length + ')']); else if (S.tab === 'appr') S.tab = HOME;
   if (mine.length) tabs.push(['mine', 'My direct team (' + mine.length + ')']);
   if (rest.length) tabs.push(['team', (admin ? 'All surveys (' : 'Teams under them (') + rest.length + ')']);
   if (admin) tabs.push(['users', 'Logins']);
@@ -780,9 +845,10 @@ function list() {
   document.querySelectorAll('[data-t]').forEach(function (b) { b.onclick = function () { S.tab = b.dataset.t; list(); }; });
   if (S.tab === 'users') return users();
   if (S.tab === 'dash') return dash();
-  var pool = S.tab === 'mine' ? mine : rest;
+  var pool = S.tab === 'mine' ? mine : S.tab === 'appr' ? wait : rest;
+  if (S.tab === 'appr' && !pool.length) { $('#body').innerHTML = '<div class="card empty">Nothing is waiting for your approval.</div>'; return; }
   if (!pool.length) { $('#body').innerHTML = '<div class="card empty">No employees are linked to you yet. Ask Admin to check the Line Manager ID in the employee list.</div>'; return; }
-  $('#body').innerHTML = '<div class="tools"><input type="search" id="q" placeholder="Search ID, name or base" aria-label="Search" value="' + esc(S.q) + '"><div class="seg">' + ['All', 'Pending', 'Done'].map(function (f) { return '<button data-f="' + f + '" aria-pressed="' + (S.filter === f) + '">' + f + '</button>'; }).join('') + '</div><button type="button" class="btn alt" id="pa"></button></div><div id="rows"></div>';
+  $('#body').innerHTML = '<div class="tools"><input type="search" id="q" placeholder="Search ID, name or base" aria-label="Search" value="' + esc(S.q) + '"><div class="seg"' + (S.tab === 'appr' ? ' hidden' : '') + '>' + ['All', 'Pending', 'Done'].map(function (f) { return '<button data-f="' + f + '" aria-pressed="' + (S.filter === f) + '">' + f + '</button>'; }).join('') + '</div><button type="button" class="btn alt" id="pa"></button></div><div id="rows"></div>';
   $('#q').oninput = function () { S.q = this.value; rows(pool); };
   document.querySelectorAll('[data-f]').forEach(function (b) { b.onclick = function () { S.filter = b.dataset.f; document.querySelectorAll('[data-f]').forEach(function (x) { x.setAttribute('aria-pressed', x === b); }); rows(pool); }; });
   rows(pool);
@@ -790,7 +856,7 @@ function list() {
 function rows(pool) {
   var show = pool.filter(hit), h = '';
   if (!show.length) h = '<div class="card empty">Nothing matches this search.</div>';
-  else if (S.tab === 'mine') h = '<div class="card grp">' + show.map(rowHtml).join('') + '</div>';
+  else if (S.tab === 'mine' || S.tab === 'appr') h = '<div class="card grp">' + show.map(rowHtml).join('') + '</div>';
   else {
     var g = {}, order = [];
     pool.forEach(function (e) { var k = e.managerId || '-'; if (!g[k]) { g[k] = []; order.push(k); } g[k].push(e); });
@@ -854,17 +920,19 @@ function dash() {
   function ytd(l) { var t = 0, v = 0; l.forEach(function (e) { if (e.ach) { var y = ytdOf(e.ach); t += y.target; v += y.ach; } }); return { target: t, ach: v, pct: t > 0 ? 100 * v / t : null }; }
   function groups(l) { var g = {}, o = []; l.forEach(function (e) { var k = e.managerId || '-'; if (!g[k]) { g[k] = { name: e.managerName || 'No line manager', l: [] }; o.push(g[k]); } g[k].l.push(e); }); return o; }
   function bar(name, w, val, sub, line) { return '<div class="hb"><div class="hn"><span>' + esc(name) + (sub ? ' <small>' + esc(sub) + '</small>' : '') + '</span><b>' + val + '</b></div><div class="ht"><i style="width:' + w + '%"></i>' + (line ? '<em style="left:' + line + '%"></em>' : '') + '</div></div>'; }
-  var team = ytd(off), sum = add(off), pend = all.filter(function (e) { return e.edit && e.status !== 'Submitted' && e.direct; }).length, G = groups(all), OG = groups(off);
+  var team = ytd(off), sum = add(off), pend = all.filter(function (e) { return e.edit && e.status !== 'Submitted' && e.direct; }).length, G = groups(all), OG = groups(off), ap = approver(), wa = all.filter(function (e) { return e.approve; }).length;
   var count = RESULTS.map(function (b) { return sub.filter(function (e) { return e.rating.result === b[1]; }).length; });
   var byP = OG.length <= 1, A = (byP ? off.map(function (e) { return { name: e.name, sub: e.base, p: ytd([e]).pct }; }) : OG.map(function (g) { return { name: g.name, sub: g.l.length + (g.l.length > 1 ? ' people' : ' person'), p: ytd(g.l).pct }; })).filter(function (x) { return x.p !== null; }).sort(function (a, b) { return b.p - a.p; }), mx = Math.max.apply(null, A.map(function (x) { return x.p; }).concat(100));
-  $('#body').innerHTML = '<div class="dt"><div class="card"><small>Average score</small><b>' + (avg === null ? '-' : avg.toFixed(2)) + '</b><span>' + (avg === null ? 'No survey submitted yet' : resultOf(avg)) + '</span></div>' +
+  $('#body').innerHTML = '<div class="dt' + (ap ? ' four' : '') + '"><div class="card"><small>Average score</small><b>' + (avg === null ? '-' : avg.toFixed(2)) + '</b><span>' + (avg === null ? 'No survey submitted yet' : resultOf(avg)) + '</span></div>' +
     '<div class="card"><small>Team YTD Ach %</small><b>' + pct(team.pct) + '</b>' + (sum ? '<button type="button" class="lk" id="ta">Month on month</button>' : '<span>No achievement data yet</span>') + '</div>' +
-    '<div class="card"><small>Waiting for my rating</small><b>' + pend + '</b>' + (pend ? '<button type="button" class="lk" id="rn">Rate now</button>' : '<span>Nothing pending</span>') + '</div></div>' +
+    '<div class="card"><small>Waiting for my rating</small><b>' + pend + '</b>' + (pend ? '<button type="button" class="lk" id="rn">Rate now</button>' : '<span>Nothing pending</span>') + '</div>' +
+    (ap ? '<div class="card"><small>Waiting for my approval</small><b>' + wa + '</b>' + (wa ? '<button type="button" class="lk" id="wa">Approve now</button>' : '<span>Nothing waiting</span>') + '</div>' : '') + '</div>' +
     '<div class="dg"><section class="card sec full"><h2>Bell curve</h2><p class="mute">Yearly Performance Result of ' + sub.length + ' submitted ' + (sub.length === 1 ? 'survey' : 'surveys') + '</p><div id="bell"></div></section>' +
     '<section class="card sec' + (G.length > 1 ? '' : ' full') + '"><h2>YTD Ach %</h2><p class="mute">' + (byP ? 'By employee' : 'By line manager') + ', highest first. The line marks 100%.</p>' + (A.length ? '<div class="hs" tabindex="0">' + A.map(function (x) { return bar(x.name, 100 * x.p / mx, pct(x.p), x.sub, 100 * 100 / mx); }).join('') + '</div>' : '<p class="mute">No target and achievement data yet.</p>') + '</section>' +
     (G.length > 1 ? '<section class="card sec"><h2>Survey progress by line manager</h2><p class="mute">Lowest first</p><div class="hs" tabindex="0">' + G.map(function (g) { return { g: g, n: done(g.l) }; }).sort(function (a, b) { return a.n / a.g.l.length - b.n / b.g.l.length; }).map(function (x) { return bar(x.g.name, 100 * x.n / x.g.l.length, x.n + ' of ' + x.g.l.length); }).join('') + '</div></section>' : '') + '</div>';
   bell($('#bell'), count);
   if ($('#rn')) $('#rn').onclick = function () { S.tab = 'mine'; S.filter = 'Pending'; S.q = ''; list(); };
+  if ($('#wa')) $('#wa').onclick = function () { S.tab = 'appr'; S.q = ''; list(); };
   if ($('#ta')) $('#ta').onclick = function () { achWindow({ id: off.filter(function (e) { return e.ach; }).length + ' people', name: 'team total', ach: sum, ytd: team }); };
 }
 async function users() {
@@ -918,7 +986,7 @@ function formHtml(e) {
   var pair = function (a) { return a.map(function (x) { return '<tr><td>' + x[0] + '</td><td class="v">' + esc(x[1]) + '</td><td>' + x[2] + '</td><td class="v">' + esc(x[3]) + '</td></tr>'; }).join(''); };
   var bands = [['Unacceptable Performer', '(01.00 to 1.50)'], ['Needs Improvement', '(1.51 to <2.50)'], ['Meet Expectations', '( 2.51 to 3.5)'], ['Exceed Expectation', '(3.51 to 4.5)'], ['Excellent Performer', '(4.51 to 5.00)']];
   var flow = ['Proposed by|(Immediate Supervisor)', 'Agreed by|(Head of Department)', 'Recommended by|(Functional Head / Plant In Charge)', 'Processed by,|(Head of HR)', 'Endorsed by,|(Chief Business Officer)', 'Approved by,|(Advisor / Managing Director)'];
-  var by = 'Submitted by ' + r.ratedBy + ', ' + r.submittedAt + (r.changedAt ? '. Changed by ' + r.changedBy + ', ' + r.changedAt : '') + (r.otpAt ? '. OTP verified ' + r.otpAt : '');
+  var by = 'Submitted by ' + r.ratedBy + ', ' + r.submittedAt + (r.changedAt ? '. Changed by ' + r.changedBy + ', ' + r.changedAt : '') + (r.otpAt ? '. OTP verified ' + r.otpAt : '') + (r.rsmAt ? '. RSM approved: ' + r.rsmBy + ', ' + r.rsmAt : '') + (r.finalAt ? '. Final approval: ' + r.finalBy + ', ' + r.finalAt : e.approval ? '. ' + e.approval : '');
   return '<article class="pf"><div class="pt">Samuda Chemical Complex Limited</div><div class="pt">Head office/ Dhaka Factory/Chattogram Factory</div><div class="pt">Performance Evaluation Form for ' + (r.form === 10 ? 'Management' : 'Non-Management') + ' Employee</div><div class="pt">Performance year - ' + esc(S.data.year) + '</div>' +
     '<h3>1. Basic Information:</h3><table class="p4">' + pair([['Staff ID', e.id, 'Present Designation', e.designation], ['Name', e.name, 'Joining Designation', e.joinDes], ['Date of Joining', dm(e.joining), 'Department', e.department], ['Academic Qualification', e.qualification, 'Location', [e.zone && 'Zone_' + e.zone, e.base && 'Base_' + e.base].filter(Boolean).join(' ')]]) + '</table>' +
     '<div class="pi">' + FORM_TEXT.map(function (x) { return '<div>' + esc(x) + '</div>'; }).join('') + '</div>' +
@@ -948,10 +1016,11 @@ function survey(id) {
   S.emp = e; S.dirty = false;
   var r = e.rating || {}, C = CRITERIA[e.form] || [], ro = !e.edit, f = S.form = { ratings: C.map(function (_, i) { var v = (r.ratings || [])[i]; return v ? Number(v) : ''; }), remarks: C.map(function (_, i) { return (r.remarks || [])[i] || ''; }), details: { designation: e.designation, joining: e.joining, qualification: e.qualification || '' } };
   TEXT_FIELDS.forEach(function (k) { f[k] = r[k] || ''; });
-  var head = '<button class="back" id="b">&#8249; Back to list</button><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><h1 style="margin:0">' + esc(e.name) + '</h1>' + chip(e.status) + '</div>';
+  var head = '<button class="back" id="b">&#8249; Back to list</button><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><h1 style="margin:0">' + esc(e.name) + '</h1>' + chip(stateOf(e)) + '</div>';
   var facts = '<dl class="facts">' +
     [['Staff ID', e.id], ['Present Designation', e.designation], ['Base', e.base], ['Zone', e.zone], ['Date of Joining', e.joining], ['Academic Qualification', e.qualification], ['Line manager', e.managerName]].filter(function (x) { return x[1]; }).map(function (x) { return '<div><dt>' + x[0] + '</dt><dd>' + esc(x[1]) + '</dd></div>'; }).join('') + '</dl>';
   head += (r.submittedAt ? '<p class="mute" style="margin:14px 0 0">Submitted by ' + esc(r.ratedBy) + ', ' + esc(r.submittedAt) + (r.changedAt ? '. ' + (e.status === 'Sent back' ? 'Sent back by ' : 'Last changed by ') + esc(r.changedBy) + ', ' + esc(r.changedAt) : '') + '</p>' : '');
+  if (e.approval && (r.rsmAt || r.finalAt)) head += '<p class="mute" style="margin:4px 0 0">' + [r.rsmAt ? 'RSM approved: ' + esc(r.rsmBy) + ', ' + esc(r.rsmAt) : '', r.finalAt ? 'Final approval: ' + esc(r.finalBy) + ', ' + esc(r.finalAt) : ''].filter(Boolean).join('. ') + '</p>';
   head += achBtn(e) + (canPrint(e) ? ' <button type="button" class="achbtn" id="pf">' + ico('<path d="M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z"/>', 22) + '<span>Filled form (PDF)</span></button>' : '');
   if (!e.form || (!e.read && !e.edit)) {
     app.innerHTML = top_() + '<main>' + head + facts + '<div class="card empty" style="margin-top:18px">' + (e.form ? 'You can see this survey after ' + esc(e.managerName || 'the line manager') + ' submits it.' : 'The Role of this employee (Mgt or Non-Mgt) is missing in the employee list. Tell Admin.') + '</div></main>';
@@ -968,6 +1037,9 @@ function survey(id) {
     '<div><label for="d_qualification">Academic Qualification</label><select id="d_qualification"' + off + '>' + ql.map(function (v) { return opt(v, D.qualification); }).join('') + '</select></div>' +
     '<div><label>Base</label><div class="auto">' + esc(e.base || '-') + '</div></div><div><label>Zone</label><div class="auto">' + esc(e.zone || '-') + '</div></div><div><label>Line manager</label><div class="auto">' + esc(e.managerName || '-') + '</div></div></div></section>';
   function box(k, l, area) { return '<label for="t_' + k + '">' + l + '</label>' + (area ? '<textarea id="t_' + k + '" maxlength="500"' + (ro ? ' readonly' : '') + '>' + esc(f[k]) + '</textarea>' : '<input type="text" id="t_' + k + '" maxlength="500" value="' + esc(f[k]) + '"' + (ro ? ' readonly' : '') + '>'); }
+  /* Admin approves and changes separately. An RSM or Sales Manager who changes a waiting survey approves it with the same click. */
+  var both = e.approve && S.data.user.role !== 'Admin', apName = e.approval === 'Waiting for RSM' ? (S.data.user.role === 'Admin' ? 'Approve for RSM' : 'Approve') : 'Final approve', svName = both ? 'Save changes and approve' : 'Save changes';
+  function mark() { S.dirty = true; if (e.approve) { $('#ap').hidden = true; if ($('#sv')) $('#sv').hidden = false; } }
   app.innerHTML = top_() + '<main>' + head + info +
     '<div class="prog"><div class="box"><div class="top"><span id="pt"></span><b id="pp"></b></div><div class="steps">' + C.map(function (c, i) { return '<button type="button" data-s="' + i + '">' + (i + 1) + '</button>'; }).join('') + '</div></div></div><section class="card sec" style="margin-top:4px"><h2>Evaluation Criteria</h2><p class="mute" style="margin:6px 0 16px;font-size:14px">5 consistently exceeds standards, 4 frequently exceeds, 3 generally meets, 2 frequently fails to meet, 1 fails to meet.</p>' +
     C.map(function (c, i) {
@@ -980,7 +1052,8 @@ function survey(id) {
     '<section class="card sec"><h2>Professional development goals or Training recommendations</h2>' + box('training1', 'Training 1') + box('training2', 'Training 2') + '</section></main>' +
     '<div class="foot"><div class="in"><div class="sc" aria-live="polite" id="sc"></div>' +
     (e.back ? '<button class="btn alt" id="sb">Send back</button>' : '') +
-    (e.edit ? (e.status === 'Submitted' ? '<button class="btn" id="sv">Save changes</button>' : '<button class="btn alt" id="dr">Save draft</button><button class="btn" id="sv">Submit</button>') : '') +
+    (e.approve ? '<button class="btn" id="ap">' + apName + '</button>' : '') +
+    (e.edit ? (e.status === 'Submitted' ? '<button class="btn" id="sv"' + (e.approve ? ' hidden' : '') + '>' + svName + '</button>' : '<button class="btn alt" id="dr">Save draft</button><button class="btn" id="sv">Submit</button>') : '') +
     '</div><div class="in" style="padding-top:0"><div class="err" role="alert" id="e" style="margin:0;flex:1"></div></div></div>';
   bindTop(); if ($('#ab')) $('#ab').onclick = function () { achWindow(e); }; if ($('#pf')) $('#pf').onclick = function () { S.dirty ? ask('Save first', 'The form prints the saved rating. Save your changes first.', 'OK', function () { }, 'Close') : printForms([e]); }; $('#b').onclick = function () { leave(list); }; window.scrollTo(0, 0);
   function total() {
@@ -998,14 +1071,14 @@ function survey(id) {
   }
   total();
   document.querySelectorAll('[data-s]').forEach(function (b) { b.onclick = function () { var x = document.querySelectorAll('.crit')[+b.dataset.s]; x.scrollIntoView({ block: 'start' }); (x.querySelector('input:checked') || x.querySelector('input')).focus({ preventScroll: true }); }; });
-  document.querySelectorAll('.pick input').forEach(function (x) { x.onchange = function () { f.ratings[+x.name.slice(1)] = +x.value; S.dirty = true; x.closest('.crit').classList.remove('miss'); x.closest('.crit').querySelector('.word').textContent = WORDS[+x.value - 1]; $('#e').textContent = ''; total(); }; });
-  C.forEach(function (_, i) { $('#r' + i).oninput = function () { f.remarks[i] = this.value; S.dirty = true; if (this.value.trim() && f.ratings[i]) this.closest('.crit').classList.remove('miss'); total(); }; });
+  document.querySelectorAll('.pick input').forEach(function (x) { x.onchange = function () { f.ratings[+x.name.slice(1)] = +x.value; mark(); x.closest('.crit').classList.remove('miss'); x.closest('.crit').querySelector('.word').textContent = WORDS[+x.value - 1]; $('#e').textContent = ''; total(); }; });
+  C.forEach(function (_, i) { $('#r' + i).oninput = function () { f.remarks[i] = this.value; mark(); if (this.value.trim() && f.ratings[i]) this.closest('.crit').classList.remove('miss'); total(); }; });
   Object.keys(D).forEach(function (k) {
     $('#d_' + k).oninput = function () {
-      D[k] = this.value; S.dirty = true;
+      D[k] = this.value; mark();
     };
   });
-  TEXT_FIELDS.forEach(function (k) { $('#t_' + k).oninput = function () { f[k] = this.value; S.dirty = true; }; });
+  TEXT_FIELDS.forEach(function (k) { $('#t_' + k).oninput = function () { f[k] = this.value; mark(); }; });
   function send(btn, mode, note, otp) {
     run(btn, $('#e'), async function () {
       var body = Object.assign({ id: e.id, mode: mode, version: r.version || 0 }, f);
@@ -1021,9 +1094,10 @@ function survey(id) {
     document.querySelectorAll('.crit').forEach(function (x, i) { x.classList.toggle('miss', miss.indexOf(i) >= 0); });
     if (miss.length) { $('#e').textContent = (un.length ? un.length + ' not rated yet: ' + nm(un) : '') + (nr.length ? 'Write a remark for: ' + nm(nr) : ''); $('.crit.miss').scrollIntoView({ block: 'center' }); return; }
     var o = S.data.otp, sms = ' We will send an OTP by SMS to your mobile.';
-    if (e.status === 'Submitted') { if (!o) return send(b, 'submit', 'Changes saved for ' + e.name + '.'); return ask('Save the changes?', 'This survey is already submitted.' + sms, 'Send OTP', function () { send(b, 'submit', 'Changes saved for ' + e.name + '.', true); }); }
+    if (e.status === 'Submitted') { var msg = (both ? 'Changes saved and approved for ' : 'Changes saved for ') + e.name + '.'; if (!o && !both) return send(b, 'submit', msg); return ask(svName + '?', (both ? (apName === 'Approve' ? 'Your new ratings are saved and the survey goes to the Sales Manager.' : 'Your new ratings are saved as the final result. Only Admin can change them after this.') : 'This survey is already submitted.') + (o ? sms : ''), o ? 'Send OTP' : svName, function () { send(b, 'submit', msg, o); }); }
     ask('Submit this survey?', 'After you submit, you may not be able to change it.' + (o ? sms : ''), o ? 'Send OTP' : 'Submit', function () { send(b, 'submit', 'Survey submitted for ' + e.name + '.', o); });
   };
+  if ($('#ap')) $('#ap').onclick = function () { var b = this, fin = apName === 'Final approve'; ask(apName + '?', e.name + ', score ' + Number(r.score).toFixed(2) + ', ' + r.result + '. ' + (fin ? 'After this, only Admin can change the ratings.' : 'It then goes to the Sales Manager for the final approval.'), apName, function () { send(b, 'approve', (fin ? 'Final approval given for ' : 'Approved for ') + e.name + '.'); }); };
   if ($('#sb')) $('#sb').onclick = function () { var b = this; ask('Send back to ' + (e.managerName || 'the line manager') + '?', 'They can change the ratings and submit again. Unsaved changes on this page are not kept.', 'Send back', function () { send(b, 'back', 'Survey sent back for ' + e.name + '.'); }); };
 }
 window.addEventListener('hashchange', function () {
