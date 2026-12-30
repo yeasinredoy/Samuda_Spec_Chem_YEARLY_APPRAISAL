@@ -468,7 +468,7 @@ function viewFor(user, db) {
     });
   });
   return {
-    user: { id: user.id, name: user.name, role: user.role, designation: user.designation, base: user.base, zone: user.zone, joining: user.joining, qualification: user.qualification, mobile: user.mobile || '', managerName: names[user.managerId] ? names[user.managerId].name : '' },
+    user: { id: user.id, name: user.name, role: user.role, designation: user.designation, base: user.base, zone: user.zone, joining: user.joining, qualification: user.qualification, mobile: user.mobile || '', ach: (db.ach || {})[user.id] || null, managerName: names[user.managerId] ? names[user.managerId].name : '' },
     year: db.cfg.year, lastDate: db.cfg.lastDate, achUnit: db.cfg.achUnit || '', otp: !!db.cfg.otp, closed: !!isClosed(db.cfg), team: list, lists: listsFor(user, db)
   };
 }
@@ -733,7 +733,6 @@ dlg.addEventListener('close', function () { if (!dlg.open) dlg.className = ''; }
 /* Popup: month on month target and achievement with YTD */
 function achWindow(e) {
   var a = e.ach, y = ytdOf(a), max = 0;
-  if (e.ytd) { y.target = e.ytd.target; y.ach = e.ytd.ach; y.pct = e.ytd.pct; }
   var un = S.data.achUnit;
   a.forEach(function (x) { max = Math.max(max, x[0] || 0, x[1] || 0); }); max = max || 1;
   var one = function (x) { return x[1] !== null && x[0] > 0 ? 100 * x[1] / x[0] : null; }, till = y.last < 0 ? '' : ' (' + MONTHS[a.findIndex(function (x) { return x[1] !== null; })] + ' to ' + MONTHS[y.last] + ')';
@@ -907,33 +906,29 @@ function bell(box, count) {
 }
 /* Short dashboard: only the people this user can see. Scores count submitted surveys only. */
 function dash() {
-  var all = S.data.team, lead = {}, off = (all.forEach(function (e) { lead[e.managerId] = 1; }), all.filter(function (e) { return !lead[e.id]; })), sub = all.filter(function (e) { return e.status === 'Submitted' && e.rating && e.rating.score !== ''; });
+  var all = S.data.team, lead = {}, sub = all.filter(function (e) { return e.status === 'Submitted' && e.rating && e.rating.score !== ''; });
   if (!all.length) { $('#body').innerHTML = '<div class="card empty">No employees are linked to you yet. Ask Admin to check the Line Manager ID in the employee list.</div>'; return; }
   var avg = sub.length ? Math.round(100 * sub.reduce(function (t, e) { return t + Number(e.rating.score); }, 0) / sub.length) / 100 : null;
-  /* Only people without a team of their own are added up, so a manager's row in the sheet is not counted twice */
-  function add(l) {
-    var a = MONTHS.map(function () { return [null, null]; }), any = false;
-    l.forEach(function (e) { if (e.ach) { any = true; e.ach.forEach(function (x, i) { [0, 1].forEach(function (k) { if (x[k] !== null) a[i][k] = (a[i][k] || 0) + x[k]; }); }); } });
-    return any ? a : null;
-  }
-  /* YTD of a group = sum of each person's own YTD, so an empty month of one person does not disturb the others */
-  function ytd(l) { var t = 0, v = 0; l.forEach(function (e) { if (e.ach) { var y = ytdOf(e.ach); t += y.target; v += y.ach; } }); return { target: t, ach: v, pct: t > 0 ? 100 * v / t : null }; }
+  /* Every figure is the person's own row in the Achievement tab. Nothing is added up, because a line manager has his own target there. */
+  function own(e) { return e.ach ? ytdOf(e.ach).pct : null; }
   function groups(l) { var g = {}, o = []; l.forEach(function (e) { var k = e.managerId || '-'; if (!g[k]) { g[k] = { name: e.managerName || 'No line manager', l: [] }; o.push(g[k]); } g[k].l.push(e); }); return o; }
   function bar(name, w, val, sub, line) { return '<div class="hb"><div class="hn"><span>' + esc(name) + (sub ? ' <small>' + esc(sub) + '</small>' : '') + '</span><b>' + val + '</b></div><div class="ht"><i style="width:' + w + '%"></i>' + (line ? '<em style="left:' + line + '%"></em>' : '') + '</div></div>'; }
-  var team = ytd(off), sum = add(off), pend = all.filter(function (e) { return e.edit && e.status !== 'Submitted' && e.direct; }).length, G = groups(all), OG = groups(off), ap = approver(), wa = all.filter(function (e) { return e.approve; }).length;
+  all.forEach(function (e) { lead[e.managerId] = (lead[e.managerId] || 0) + 1; });
+  var me = S.data.user, mine = own(me), bosses = all.filter(function (e) { return lead[e.id]; }), pend = all.filter(function (e) { return e.edit && e.status !== 'Submitted' && e.direct; }).length, G = groups(all), ap = approver(), wa = all.filter(function (e) { return e.approve; }).length;
   var count = RESULTS.map(function (b) { return sub.filter(function (e) { return e.rating.result === b[1]; }).length; });
-  var byP = OG.length <= 1, A = (byP ? off.map(function (e) { return { name: e.name, sub: e.base, p: ytd([e]).pct }; }) : OG.map(function (g) { return { name: g.name, sub: g.l.length + (g.l.length > 1 ? ' people' : ' person'), p: ytd(g.l).pct }; })).filter(function (x) { return x.p !== null; }).sort(function (a, b) { return b.p - a.p; }), mx = Math.max.apply(null, A.map(function (x) { return x.p; }).concat(100));
+  var byP = !bosses.length, who = byP ? all : (me.ach ? [me] : []).concat(bosses), none = who.filter(function (e) { return own(e) === null; }).map(function (e) { return e.name; });
+  var A = who.map(function (e) { return { name: e.name, sub: byP ? e.base : lead[e.id] + (lead[e.id] > 1 ? ' people' : ' person'), p: own(e) }; }).filter(function (x) { return x.p !== null; }).sort(function (a, b) { return b.p - a.p; }), mx = Math.max.apply(null, A.map(function (x) { return x.p; }).concat(100));
   $('#body').innerHTML = '<div class="dt' + (ap ? ' four' : '') + '"><div class="card"><small>Average score</small><b>' + (avg === null ? '-' : avg.toFixed(2)) + '</b><span>' + (avg === null ? 'No survey submitted yet' : resultOf(avg)) + '</span></div>' +
-    '<div class="card"><small>Team YTD Ach %</small><b>' + pct(team.pct) + '</b>' + (sum ? '<button type="button" class="lk" id="ta">Month on month</button>' : '<span>No achievement data yet</span>') + '</div>' +
+    '<div class="card"><small>My YTD Ach %</small><b>' + pct(mine) + '</b>' + (me.ach ? '<button type="button" class="lk" id="ta">Month on month</button>' : '<span>' + (me.ach === undefined ? 'Not available yet' : 'No data in the sheet') + '</span>') + '</div>' +
     '<div class="card"><small>Waiting for my rating</small><b>' + pend + '</b>' + (pend ? '<button type="button" class="lk" id="rn">Rate now</button>' : '<span>Nothing pending</span>') + '</div>' +
     (ap ? '<div class="card"><small>Waiting for my approval</small><b>' + wa + '</b>' + (wa ? '<button type="button" class="lk" id="wa">Approve now</button>' : '<span>Nothing waiting</span>') + '</div>' : '') + '</div>' +
     '<div class="dg"><section class="card sec full"><h2>Bell curve</h2><p class="mute">Yearly Performance Result of ' + sub.length + ' submitted ' + (sub.length === 1 ? 'survey' : 'surveys') + '</p><div id="bell"></div></section>' +
-    '<section class="card sec' + (G.length > 1 ? '' : ' full') + '"><h2>YTD Ach %</h2><p class="mute">' + (byP ? 'By employee' : 'By line manager') + ', highest first. The line marks 100%.</p>' + (A.length ? '<div class="hs" tabindex="0">' + A.map(function (x) { return bar(x.name, 100 * x.p / mx, pct(x.p), x.sub, 100 * 100 / mx); }).join('') + '</div>' : '<p class="mute">No target and achievement data yet.</p>') + '</section>' +
+    '<section class="card sec' + (G.length > 1 ? '' : ' full') + '"><h2>YTD Ach %</h2><p class="mute">' + (byP ? 'By employee' : 'By line manager, own target and achievement') + ', highest first. The line marks 100%.' + (none.length ? ' No data: ' + esc(none.join(', ')) + '.' : '') + '</p>' + (A.length ? '<div class="hs" tabindex="0">' + A.map(function (x) { return bar(x.name, 100 * x.p / mx, pct(x.p), x.sub, 100 * 100 / mx); }).join('') + '</div>' : '<p class="mute">No target and achievement data yet.</p>') + '</section>' +
     (G.length > 1 ? '<section class="card sec"><h2>Survey progress by line manager</h2><p class="mute">Lowest first</p><div class="hs" tabindex="0">' + G.map(function (g) { return { g: g, n: done(g.l) }; }).sort(function (a, b) { return a.n / a.g.l.length - b.n / b.g.l.length; }).map(function (x) { return bar(x.g.name, 100 * x.n / x.g.l.length, x.n + ' of ' + x.g.l.length); }).join('') + '</div></section>' : '') + '</div>';
   bell($('#bell'), count);
   if ($('#rn')) $('#rn').onclick = function () { S.tab = 'mine'; S.filter = 'Pending'; S.q = ''; list(); };
   if ($('#wa')) $('#wa').onclick = function () { S.tab = 'appr'; S.q = ''; list(); };
-  if ($('#ta')) $('#ta').onclick = function () { achWindow({ id: off.filter(function (e) { return e.ach; }).length + ' people', name: 'team total', ach: sum, ytd: team }); };
+  if ($('#ta')) $('#ta').onclick = function () { achWindow(me); };
 }
 async function users() {
   $('#body').innerHTML = '<div class="card empty">Loading logins...</div>';
