@@ -366,7 +366,9 @@ var CRITERIA = {
 };
 var RESULTS = [[4.5, 'Excellent Performer'], [3.51, 'Exceed Expectation'], [2.51, 'Meet Expectations'], [1.51, 'Needs Improvement'], [1, 'Unacceptable Performer']];
 var TEXT_FIELDS = ['comment', 'plan1', 'plan2', 'plan3', 'training1', 'training2', 'achievement'];
-var LOGIN_ROLES = ['Admin', 'Sales Manager', 'RSM', 'ZM', 'ASM'];
+var LOGIN_ROLES = ['Admin', 'Sales Manager', 'Brand Manager', 'RSM', 'ZM', 'ASM'];
+/* Heads of a line: they give the final approval, and their own forms are approved when they submit */
+function isHead(role) { return role === 'Sales Manager' || role === 'Brand Manager'; }
 var ZM_SEES = ['Territory Sales Officer', 'Sales Officer'];
 /* ZM (ASM is the same level) can choose only these designations */
 function isZm(u) { return u.role === 'ZM' || u.role === 'ASM'; }
@@ -419,14 +421,14 @@ function belowOf(id, emps) {
 function isClosed(cfg) { return cfg.locked || (cfg.lastDate && cfg.today > cfg.lastDate); }
 /* ---------- Approval ----------
    Form of a ZM or ASM: RSM approves, then the Sales Manager gives the final approval. Form of an RSM: Sales Manager only.
-   Form of a Sales Manager: approved when he submits. If no RSM is in the line, the RSM step is left out. */
+   Form of a Sales Manager or Brand Manager: approved when he submits. If no RSM is in the line, the RSM step is left out. */
 var APPROVAL_FIELDS = ['rsmBy', 'rsmAt', 'finalBy', 'finalAt'], W_RSM = 'Waiting for RSM', W_SM = 'Waiting for Sales Manager';
 function stepsOf(emp, db) {
   var by = {}, seen = {}, m, first, rsm = false;
   db.employees.forEach(function (e) { by[e.id] = e; });
   first = m = by[emp.managerId];
-  if (!m || m.role === 'Sales Manager' || m.role === 'Admin') return [];
-  while (m && !seen[m.id] && m.role !== 'Sales Manager' && m.role !== 'Admin') { if (m !== first && m.role === 'RSM' && m.canLogin !== false) rsm = true; seen[m.id] = 1; m = by[m.managerId]; }
+  if (!m || isHead(m.role) || m.role === 'Admin') return [];
+  while (m && !seen[m.id] && !isHead(m.role) && m.role !== 'Admin') { if (m !== first && m.role === 'RSM' && m.canLogin !== false) rsm = true; seen[m.id] = 1; m = by[m.managerId]; }
   return rsm && first.role !== 'RSM' ? ['RSM', 'Sales Manager'] : ['Sales Manager'];
 }
 function approvalOf(emp, r, db) {
@@ -443,13 +445,13 @@ function rightsFor(user, emp, db, below) {
   var direct = emp.managerId === user.id, done = st === 'Submitted';
   var changer = db.cfg.changeRoles.indexOf(user.role) >= 0, open = admin || !isClosed(db.cfg);
   var state = approvalOf(emp, r, db), final = state === 'Approved';
-  var approve = done && !final && !db.cfg.locked && ((state === W_RSM && user.role === 'RSM') || (state === W_SM && user.role === 'Sales Manager'));
+  var approve = done && !final && !db.cfg.locked && ((state === W_RSM && user.role === 'RSM') || (state === W_SM && isHead(user.role)));
   if (admin) approve = done && !final;
   return {
     see: true, direct: direct, approval: state, approve: approve,
     read: admin || direct || done,
     /* After the final approval only Admin can change the ratings */
-    edit: open && (admin || (direct && !done) || (done && !final && (changer || (approve && user.role === 'Sales Manager')))),
+    edit: open && (admin || (direct && !done) || (done && !final && (changer || (approve && isHead(user.role))))),
     back: open && done && !direct && (admin || (changer && !final))
   };
 }
@@ -546,7 +548,7 @@ function applySave(user, db, p, now) {
   APPROVAL_FIELDS.forEach(function (k) { row[k] = wasDone ? old[k] || '' : ''; });
   /* Who changes a rating while it waits for him approves it with the same click. A Sales Manager's own form needs no other approval. */
   if (submit) {
-    if (user.role === 'Sales Manager' || (!wasDone && !stepsOf(emp, db).length)) { row.finalBy = user.name; row.finalAt = now; }
+    if (isHead(user.role) || (!wasDone && !stepsOf(emp, db).length)) { row.finalBy = user.name; row.finalAt = now; }
     else if (user.role === 'RSM' && rt.approve) { row.rsmBy = user.name; row.rsmAt = now; }
   }
   var log = det.log, was = approvalOf(emp, old, db), is = approvalOf(emp, row, db);
@@ -809,7 +811,7 @@ function password(must, cur) {
 function chip(s) { return '<span class="st ' + s.split(' ')[0] + '">' + s + '</span>'; }
 /* A submitted survey shows where its approval stands */
 function stateOf(e) { return e.approval || e.status; }
-function approver() { return ['Admin', 'Sales Manager', 'RSM'].indexOf(S.data.user.role) >= 0 && S.data.team.some(function (e) { return e.approve !== undefined; }); }
+function approver() { return (['Admin', 'RSM'].indexOf(S.data.user.role) >= 0 || isHead(S.data.user.role)) && S.data.team.some(function (e) { return e.approve !== undefined; }); }
 function rowHtml(e) {
   return '<button class="row" data-e="' + esc(e.id) + '"><span class="id">' + esc(e.id) + '</span><span class="who"><b>' + esc(e.name) + '</b><small>' + esc([e.designation, e.base].filter(Boolean).join(', ')) + '</small></span><span class="right">' + chip(stateOf(e)) +
     (e.rating && e.rating.score !== '' ? '<small>' + Number(e.rating.score).toFixed(2) + ' ' + esc(e.rating.result) + '</small>' : '') + '</span></button>';
