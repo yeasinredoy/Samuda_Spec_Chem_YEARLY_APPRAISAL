@@ -825,7 +825,7 @@ function summary(l) {
 function done(l) { return l.filter(function (e) { return e.status === 'Submitted'; }).length; }
 function hit(e) {
   var q = S.q.toLowerCase();
-  return (S.tab === 'appr' || S.filter === 'All' || (S.filter === 'Done') === (e.status === 'Submitted')) && (!q || [e.id, e.name, e.base, e.zone, e.managerName].join(' ').toLowerCase().indexOf(q) >= 0);
+  return (S.tab === 'appr' || S.tab === 'appd' || S.filter === 'All' || (S.filter === 'Done') === (e.status === 'Submitted')) && (!q || [e.id, e.name, e.base, e.zone, e.managerName].join(' ').toLowerCase().indexOf(q) >= 0);
 }
 function list() {
   if (S.emp || $('.gate')) window.scrollTo(0, 0);
@@ -835,7 +835,8 @@ function list() {
   if (S.tab === 'mine' && !mine.length) S.tab = 'team';
   if (S.tab === 'team' && !rest.length && mine.length) S.tab = 'mine';
   var tabs = [['dash', 'Dashboard']], wait = all.filter(function (e) { return e.approve; });
-  if (approver()) tabs.push(['appr', 'To approve (' + wait.length + ')']); else if (S.tab === 'appr') S.tab = HOME;
+  var fin = all.filter(function (e) { return e.approval === 'Approved'; }).sort(function (a, b) { var x = (a.rating || {}).finalAt || '', y = (b.rating || {}).finalAt || ''; return x < y ? 1 : x > y ? -1 : 0; });
+  if (approver()) tabs.push(['appr', 'To approve (' + wait.length + ')'], ['appd', 'Approved (' + fin.length + ')']); else if (S.tab === 'appr' || S.tab === 'appd') S.tab = HOME;
   if (mine.length) tabs.push(['mine', 'My direct team (' + mine.length + ')']);
   if (rest.length) tabs.push(['team', (admin ? 'All surveys (' : 'Teams under them (') + rest.length + ')']);
   if (admin) tabs.push(['users', 'Logins']);
@@ -846,10 +847,11 @@ function list() {
   document.querySelectorAll('[data-t]').forEach(function (b) { b.onclick = function () { S.tab = b.dataset.t; list(); }; });
   if (S.tab === 'users') return users();
   if (S.tab === 'dash') return dash();
-  var pool = S.tab === 'mine' ? mine : S.tab === 'appr' ? wait : rest;
+  var pool = S.tab === 'mine' ? mine : S.tab === 'appr' ? wait : S.tab === 'appd' ? fin : rest;
+  if (S.tab === 'appd' && !pool.length) { $('#body').innerHTML = '<div class="card empty">No survey has the final approval yet.</div>'; return; }
   if (S.tab === 'appr' && !pool.length) { $('#body').innerHTML = '<div class="card empty">Nothing is waiting for your approval.</div>'; return; }
   if (!pool.length) { $('#body').innerHTML = '<div class="card empty">No employees are linked to you yet. Ask Admin to check the Line Manager ID in the employee list.</div>'; return; }
-  $('#body').innerHTML = '<div class="tools"><input type="search" id="q" placeholder="Search ID, name or base" aria-label="Search" value="' + esc(S.q) + '"><div class="seg"' + (S.tab === 'appr' ? ' hidden' : '') + '>' + ['All', 'Pending', 'Done'].map(function (f) { return '<button data-f="' + f + '" aria-pressed="' + (S.filter === f) + '">' + f + '</button>'; }).join('') + '</div><button type="button" class="btn alt" id="pa"></button></div><div id="rows"></div>';
+  $('#body').innerHTML = '<div class="tools"><input type="search" id="q" placeholder="Search ID, name or base" aria-label="Search" value="' + esc(S.q) + '"><div class="seg"' + (S.tab === 'appr' || S.tab === 'appd' ? ' hidden' : '') + '>' + ['All', 'Pending', 'Done'].map(function (f) { return '<button data-f="' + f + '" aria-pressed="' + (S.filter === f) + '">' + f + '</button>'; }).join('') + '</div><button type="button" class="btn alt" id="pa"></button></div><div id="rows"></div>';
   $('#q').oninput = function () { S.q = this.value; rows(pool); };
   document.querySelectorAll('[data-f]').forEach(function (b) { b.onclick = function () { S.filter = b.dataset.f; document.querySelectorAll('[data-f]').forEach(function (x) { x.setAttribute('aria-pressed', x === b); }); rows(pool); }; });
   rows(pool);
@@ -857,7 +859,7 @@ function list() {
 function rows(pool) {
   var show = pool.filter(hit), h = '';
   if (!show.length) h = '<div class="card empty">Nothing matches this search.</div>';
-  else if (S.tab === 'mine' || S.tab === 'appr') h = '<div class="card grp">' + show.map(rowHtml).join('') + '</div>';
+  else if (S.tab === 'mine' || S.tab === 'appr' || S.tab === 'appd') h = '<div class="card grp">' + show.map(rowHtml).join('') + '</div>';
   else {
     var g = {}, order = [];
     pool.forEach(function (e) { var k = e.managerId || '-'; if (!g[k]) { g[k] = []; order.push(k); } g[k].push(e); });
